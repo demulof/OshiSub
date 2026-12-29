@@ -60,4 +60,22 @@ check(sb.add(long)?.last == "、" && sb.held.count == 30, "long splits at comma"
 check(Caption.tail("短句", limit: 40) == "短句" && Caption.tail("一二三四，五六七八九十", limit: 10) == "五六七八九十", "caption tail")
 ta = .init(); ta.add(source: "", target: String(repeating: "字", count: 81)); check(ta.take(force: false)?.target.count == 81, "voice cap")
 
+let cid = "123-abc.apps.googleusercontent.com"
+check(GoogleOAuth.isValid(clientID: cid) && !GoogleOAuth.isValid(clientID: ".apps.googleusercontent.com") && !GoogleOAuth.isValid(clientID: "x"), "client id")
+check(GoogleOAuth.redirect(clientID: cid) == "com.googleusercontent.apps.123-abc:/oauth2redirect", "redirect")
+let cb = URL(string: "com.googleusercontent.apps.123-abc:/oauth2redirect?state=s&code=4%2F0A")!
+check((try? GoogleOAuth.code(from: cb, state: "s")) == "4/0A" && (try? GoogleOAuth.code(from: cb, state: "z")) == nil, "code and state")
+check(String(decoding: GoogleOAuth.form(["b": "a/b c", "a": "1"]), as: UTF8.self) == "a=1&b=a%2Fb%20c", "form")
+let (subsList, next) = try YouTubeClient.parseSubscriptions(Data(#"{"nextPageToken":"p2","items":[{"snippet":{"title":"甲","resourceId":{"channelId":"UCabc"},"thumbnails":{"default":{"url":"u"}}}}]}"#.utf8))
+check(subsList.first?.id == "UCabc" && subsList.first?.photo == "u" && next == "p2", "subscriptions")
+check(YouTubeClient.streamPlaylist(channelID: "UCabc") == "UULVabc", "live playlist")
+let yv = try YouTubeClient.parseVideos(Data(#"{"items":[{"id":"L","snippet":{"title":"t","channelId":"UC1","channelTitle":"n","liveBroadcastContent":"live"},"liveStreamingDetails":{"actualStartTime":"2026-12-29T08:00:00Z","concurrentViewers":"12"}},{"id":"N","snippet":{"title":"t","channelId":"UC1","channelTitle":"n","liveBroadcastContent":"none"}}]}"#.utf8))
+check(yv.count == 1 && yv[0].isLive && yv[0].liveViewers == 12, "live only")
+func throwsNotFound(_ s: Int) -> Bool { do { try YouTubeClient.check(Data(), status: s); return false } catch is YouTubeClient.NotFound { return true } catch { return false } }
+check(throwsNotFound(404) && !throwsNotFound(403) && !throwsNotFound(200), "not found")
+func vid(_ id: String, _ st: String, _ ch: String, _ n: Int = 0, _ at: String? = nil) -> Video { Video(id: id, title: id, status: st, startScheduled: at, liveViewers: n, channelID: ch) }
+check(VideoList.live([vid("a", "live", "P", 1)], [vid("a", "live", "P", 1), vid("b", "live", "Q", 9), vid("c", "live", "R", 99)], pinned: ["P"]).map(\.id) == ["a", "c", "b"], "merge live")
+let t0 = Video.parseDate("2026-12-29T00:00:00Z")!
+check(VideoList.upcoming([], [vid("free", "upcoming", "P", 0, "2027-12-31T00:00:00Z"), vid("z", "upcoming", "P", 0, "2026-12-30T00:00:00Z"), vid("y", "upcoming", "P", 0, "2026-12-29T05:00:00Z")], now: t0).map(\.id) == ["y", "z"], "upcoming window")
+
 print("\(count - failed)/\(count) passed"); exit(failed == 0 ? 0 : 1)

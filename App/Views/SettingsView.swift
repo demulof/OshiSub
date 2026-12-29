@@ -8,6 +8,21 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section {
+                    if store.google.isSignedIn {
+                        LabeledContent("已登入", value: "\(store.subscriptions.count) 個訂閱頻道")
+                        Button("登出並撤銷授權", role: .destructive) { Task { await store.signOut() } }
+                    } else {
+                        TextField("Google 用戶端 ID", text: $store.googleClientID)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("登入 Google") { Task { await store.signIn() } }
+                            .disabled(store.googleClientID.isEmpty)
+                    }
+                    if let error = store.errorText { Text(error).foregroundStyle(Theme.live) }
+                } header: { Text("YouTube 訂閱") } footer: {
+                    Text("登入後，看台會顯示訂閱頻道的直播。App 只能讀取，不能更改你的帳號；訂閱清單只存在這支 iPhone。")
+                }
+
+                Section {
                     SecureField("Holodex 金鑰", text: $store.holodexKey)
                     SecureField("Gemini 金鑰（選填）", text: $store.geminiKey)
                     Link("取得 Holodex 金鑰", destination: URL(string: "https://holodex.net/settings")!)
@@ -44,6 +59,7 @@ struct SettingsView: View {
                 Section("關於") {
                     LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                     Link("直播資料由 Holodex 提供", destination: URL(string: "https://holodex.net")!)
+                    Link("Google 隱私權政策", destination: URL(string: "https://policies.google.com/privacy")!)
                     Link("YouTube 服務條款", destination: URL(string: "https://www.youtube.com/t/terms")!)
                 }
             }

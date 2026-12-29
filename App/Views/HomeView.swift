@@ -15,21 +15,21 @@ struct HomeView: View {
                     if let error = store.errorText {
                         Text(error).font(.callout).foregroundStyle(Theme.live)
                     }
-                    if store.holodexKey.isEmpty {
-                        hint("到「設定」填入 Holodex 金鑰後，就能釘選 VTuber 並看到直播列表。貼上連結不需要金鑰。")
-                    } else if store.pinned.isEmpty {
-                        hint("到「頻道」釘選喜歡的 VTuber，這裡就會顯示他們的直播。")
+                    if !store.google.isSignedIn, store.pinned.isEmpty {
+                        hint("到「設定」登入 Google 帳號，這裡就會顯示你訂閱的頻道有誰在直播。也可以填入 Holodex 金鑰後釘選 VTuber，或直接貼上連結。")
                     } else {
-                        section("直播中", store.live, empty: "目前沒有釘選的 VTuber 在直播")
+                        section("直播中", store.live, empty: "目前沒有人在直播")
                         section("即將開始", Array(store.upcoming.prefix(20)), empty: "目前沒有預告")
-                        section("最近的影片", Array(store.recent.prefix(30)), empty: "還沒有影片")
+                        if !store.pinned.isEmpty {
+                            section("釘選頻道的影片", Array(store.recent.prefix(30)), empty: "還沒有影片")
+                        }
                     }
                 }
                 .padding(20)
             }
             .background(Theme.paper)
             .navigationTitle("看台")
-            .refreshable { await store.refresh() }
+            .refreshable { await store.refresh(force: true) }
             .navigationDestination(for: WatchItem.self) { WatchView(item: $0) }
         }
         .task(id: store.pinned.map(\.id)) { await store.refresh() }

@@ -2,9 +2,15 @@ import Foundation
 import Observation
 
 enum TranslationEngine: String, CaseIterable, Identifiable {
-    case onDevice, gemini
+    case voice, gemini, onDevice
     var id: String { rawValue }
-    var label: String { self == .onDevice ? "手機內建" : "Gemini" }
+    var label: String {
+        switch self {
+        case .voice: "Gemini 語音（最準）"
+        case .gemini: "手機辨識加 Gemini 修正"
+        case .onDevice: "只用手機內建"
+        }
+    }
 }
 
 enum CaptureScope: String, CaseIterable, Identifiable {
@@ -13,12 +19,19 @@ enum CaptureScope: String, CaseIterable, Identifiable {
     var label: String { self == .display ? "整個螢幕" : "只有這個 App" }
 }
 
+enum CaptionPlacement: String, CaseIterable, Identifiable {
+    case overlay, below
+    var id: String { rawValue }
+    var label: String { self == .overlay ? "浮在影片上" : "影片下方" }
+}
+
 @MainActor @Observable
 final class AppStore {
     var pinned: [Channel] { didSet { save(pinned, "pinned") } }
     var glossary: [GlossaryEntry] { didSet { save(glossary, "glossary") } }
     var engine: TranslationEngine { didSet { defaults.set(engine.rawValue, forKey: "engine") } }
     var scope: CaptureScope { didSet { defaults.set(scope.rawValue, forKey: "scope") } }
+    var placement: CaptionPlacement { didSet { defaults.set(placement.rawValue, forKey: "placement") } }
     var showSource: Bool { didSet { defaults.set(showSource, forKey: "showSource") } }
     var fontSize: Double { didSet { defaults.set(fontSize, forKey: "fontSize") } }
     var geminiModel: String { didSet { defaults.set(geminiModel, forKey: "geminiModel") } }
@@ -41,6 +54,7 @@ final class AppStore {
         glossary = load("glossary") ?? Glossary.starter
         engine = TranslationEngine(rawValue: d.string(forKey: "engine") ?? "") ?? .onDevice
         scope = CaptureScope(rawValue: d.string(forKey: "scope") ?? "") ?? .display
+        placement = CaptionPlacement(rawValue: d.string(forKey: "placement") ?? "") ?? .overlay
         showSource = d.object(forKey: "showSource") as? Bool ?? true
         fontSize = d.object(forKey: "fontSize") as? Double ?? 24
         geminiModel = d.string(forKey: "geminiModel") ?? GeminiClient.defaultModel

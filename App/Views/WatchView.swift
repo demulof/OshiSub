@@ -13,9 +13,12 @@ struct WatchView: View {
     @State private var makeError: String?
     @State private var makeTask: Task<Void, Never>?
     @State private var isFullScreen = false
+    @State private var isPaused = false
     @State private var languageRequest: TranslationSession.Configuration?
 
     private var video: Video { item.video }
+    private var title: String { video.title == "貼上的影片" ? "" : video.title }
+    private var overlaysCaption: Bool { store.placement == .overlay }
 
     var body: some View {
         GeometryReader { proxy in
@@ -24,18 +27,22 @@ struct WatchView: View {
             // 直向與橫向共用同一個 VStack，轉向時播放器不會重新載入。
             VStack(spacing: 0) {
                 player.frame(width: size.width, height: size.height)
-                Group { if wide { captionStrip } else { panel } }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Group { if wide { if !overlaysCaption { captionStrip } } else { panel } }
+                    .frame(maxWidth: .infinity, maxHeight: wide && overlaysCaption ? 0 : .infinity)
             }
             .frame(maxWidth: .infinity)
+            .overlay(alignment: .bottom) {
+                if wide && overlaysCaption { floatingCaption(maxWidth: size.width * 0.8) }
+            }
             .overlay(alignment: .topTrailing) {
-                // 放在播放器右側的空白處，不蓋住播放器。
+                // 放在播放器右側的空白處。
                 if wide {
                     sideControls.frame(width: max(44, (proxy.size.width - size.width) / 2))
                 }
             }
             .onChange(of: wide, initial: true) { isFullScreen = wide }
         }
+        .ignoresSafeArea(.container, edges: isFullScreen ? .all : [])
         .background(isFullScreen ? Color.black : Theme.paper)
         .toolbar(isFullScreen ? .hidden : .visible, for: .navigationBar)
         .statusBarHidden(isFullScreen)
@@ -47,7 +54,7 @@ struct WatchView: View {
             // 第一次使用時，系統會詢問是否下載日文與繁中語言資料。
             do {
                 try await session.prepareTranslation()
-                await translator.start(store: store)
+                await translator.start(store: store, channel: store.channelName(for: video), title: title)
             } catch { makeError = "需要先下載翻譯語言資料才能開始" }
         }
         .onAppear {
@@ -65,7 +72,7 @@ struct WatchView: View {
         let ratio = item.isShorts ? 9.0 / 16 : 16.0 / 9
         if wide {
             // 兩側各留 52 點放按鈕，下方留給字幕。
-            let width = min(size.width - 104, (size.height - captionHeight) * ratio)
+            let width = min(size.width - 104, (size.height - (overlaysCaption ? 0 : captionHeight)) * ratio)
             return CGSize(width: width, height: width / ratio)
         }
         let height = min(size.width / ratio, size.height * 0.58)
@@ -73,7 +80,8 @@ struct WatchView: View {
     }
 
     private var player: some View {
-        YouTubePlayerView(videoID: video.id, onTime: { time = $0 }, onDuration: { duration = $0 }, onError: { code in
+        YouTubePlayerView(videoID: video.id, onTime: { time = $0 }, onDuration: { duration = $0 },
+                          onPaused: { isPaused = $0 }, onError: { code in
             playerError = [101, 150].contains(code) ? "這支影片不開放在其他 App 播放" : "影片無法播放（代碼 \(code)）"
         })
     }
@@ -87,7 +95,10 @@ struct WatchView: View {
     private var caption: String {
         if translator.isRunning || !translator.lines.isEmpty {
             if !translator.partialTarget.isEmpty { return translator.partialTarget }
-            return translator.lines.last { !$0.target.isEmpty }?.target ?? ""
+            // 停止說話 6 秒後收起字幕，不讓舊句子一直留在畫面上。
+            guard let line = translator.lines.last(where: { !$0.target.isEmpty }),
+                  Date().timeIntervalSince1970 - line.end < 6 else { return "" }
+            return line.target
         }
         return timeline?.line(at: time)?.target ?? ""
     }
@@ -101,6 +112,26 @@ struct WatchView: View {
             .truncationMode(.head)
             .minimumScaleFactor(0.7)
             .padding(.horizontal, 24)
+    }
+
+    /// 比照 YouTube 字幕：灰底半透明、白字。不攔截觸控，暫停時收起，播放器的按鈕都能正常使用。
+    @ViewBuilder
+    private func floatingCaption(maxWidth: Double) -> some View {
+        if !caption.isEmpty, !isPaused {
+            Text(caption)
+                .font(.system(size: captionSize))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .truncationMode(.head)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Color(white: 0.12).opacity(0.72), in: RoundedRectangle(cornerRadius: 4))
+                .frame(maxWidth: maxWidth)
+                .padding(.bottom, 28)
+                .allowsHitTesting(false)
+        }
     }
 
     private var sideControls: some View {
@@ -119,7 +150,7 @@ struct WatchView: View {
         }
         .font(.title3)
         .foregroundStyle(.white)
-        .padding(.top, 8)
+        .padding(.top, 20)
     }
 
     /// 即使 iPhone 開了直向鎖定，也能用按鈕切換。
@@ -229,7 +260,7 @@ struct WatchView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
         } else {
-            Text(video.title == "貼上的影片" ? "按「即時翻譯」開始" : video.title)
+            Text(title.isEmpty ? "按「即時翻譯」開始" : title)
                 .font(.system(.headline, design: .serif)).foregroundStyle(Theme.ink)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(16)

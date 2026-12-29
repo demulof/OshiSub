@@ -36,4 +36,19 @@ q.setPartial("うわ綺麗"); check(q.next() == .partial("うわ綺麗") && q.ne
 q.setPartial("うわ綺麗だ"); q.add(a); q.add(b)
 check(q.next() == .line(b) && q.next() == .line(a) && q.next() == nil, "newest first, none dropped, stale partial cleared")
 
+let sm = LiveProtocol.setup(instruction: LiveProtocol.instruction(channel: "c", title: "t\"x", glossary: g))
+let so = (try JSONSerialization.jsonObject(with: Data(sm.utf8)) as! [String: Any])["setup"] as! [String: Any]
+let tc = (so["generationConfig"] as! [String: Any])["translationConfig"] as! [String: Any]
+check(so["model"] as? String == "models/gemini-4-live-translate" && tc["targetLanguageCode"] as? String == "zh-Hant", "live setup")
+check(LiveProtocol.url(apiKey: "a&b")?.absoluteString.hasSuffix("?key=a%26b") == true, "live url")
+check(LiveProtocol.parse(Data(#"{"setupComplete":{}}"#.utf8)).isReady && LiveProtocol.parse(Data("x".utf8)) == .init(), "live ready")
+let le = LiveProtocol.parse(Data(#"{"serverContent":{"outputTranscription":{"text":"你好"},"inputTranscription":{"text":"やあ"},"turnComplete":true}}"#.utf8))
+check(le.target == "你好" && le.source == "やあ" && le.turnEnded, "live transcript")
+var ta = TranscriptAssembler()
+ta.add(source: "きれい", target: "哇，真"); check(ta.take(force: false) == nil, "no end yet")
+ta.add(source: "だね", target: "漂亮。然後"); check(ta.take(force: false) == .init(source: "きれいだね", target: "哇，真漂亮。") && ta.target == "然後", "split at end")
+check(ta.take(force: true)?.target == "然後" && ta.take(force: true) == nil, "force")
+ta.add(source: "", target: "對啊"); ta.add(source: "", target: "對啊就是"); check(ta.target == "對啊就是", "cumulative")
+ta = .init(); ta.add(source: "", target: "嗯。"); check(ta.take(force: false) == nil, "short waits")
+
 print("\(count - failed)/\(count) passed"); exit(failed == 0 ? 0 : 1)

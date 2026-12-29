@@ -3,7 +3,7 @@ import Observation
 import Speech
 import Translation
 
-/// 即時翻譯流程：系統聲音 → 日文辨識（手機上）→ 繁中翻譯。
+/// 即時翻譯流程。聲音來源相同，可用 Gemini 直接翻譯語音，或在手機上辨識後翻譯。
 @MainActor @Observable
 final class LiveTranslator {
     enum Phase: Equatable {
@@ -22,6 +22,10 @@ final class LiveTranslator {
     private(set) var notice: String?
 
     @ObservationIgnored private let capture = SystemAudioCapture()
+    @ObservationIgnored private let router = AudioRouter()
+    @ObservationIgnored private var voice: GeminiLiveClient?
+    @ObservationIgnored private var voiceInput: AsyncStream<Data>.Continuation?
+    @ObservationIgnored private var assembler = TranscriptAssembler()
     @ObservationIgnored private var analyzer: SpeechAnalyzer?
     @ObservationIgnored private var input: AsyncStream<AnalyzerInput>.Continuation?
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
@@ -45,7 +49,7 @@ final class LiveTranslator {
     static let source = Locale.Language(identifier: "ja")
     static let target = Locale.Language(identifier: "zh-Hant")
 
-    func start(store: AppStore) async {
+    func start(store: AppStore, channel: String, title: String) async {
         guard !isRunning else { return }
         run += 1
         let current = run
@@ -53,54 +57,21 @@ final class LiveTranslator {
         partial = ""
         partialTarget = ""
         isSilent = false
-        phase = .preparing("檢查日文辨識功能")
+        phase = .preparing("準備中")
         do {
-            guard SpeechTranscriber.isAvailable,
-                  let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ja-JP")) else {
-                throw ServiceError(message: "這支 iPhone 不支援日文即時辨識")
-            }
-            let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [],
-                                                // 少了 fastResults，第一個字就要等 4 秒以上。
-                                                reportingOptions: [.volatileResults, .fastResults],
-                                                attributeOptions: [])
-            if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
-                phase = .preparing("下載日文辨識資料，第一次需要幾分鐘")
-                try await request.downloadAndInstall()
-            }
-            guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
-                throw ServiceError(message: "找不到可用的聲音格式")
+            if store.engine == .voice {
+                try startVoice(store: store, channel: channel, title: title)
+            } else {
+                try await startOnDevice(store: store, current: current)
             }
             guard run == current else { return }
 
-            let analyzer = SpeechAnalyzer(
-                modules: [transcriber],
-                options: .init(priority: .userInitiated, modelRetention: .processLifetime))
-            phase = .preparing("載入日文辨識資料")
-            try await analyzer.prepareToAnalyze(in: format)
-            guard run == current else { return }
-            let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(400))
-            self.analyzer = analyzer
-            input = continuation
-            startTranslating(store: store)
-            tasks.append(Task { [weak self] in
-                do {
-                    for try await result in transcriber.results {
-                        self?.receive(String(result.text.characters), isFinal: result.isFinal)
-                    }
-                } catch {
-                    if !Task.isCancelled { await self?.fail(error.localizedDescription) }
-                }
-            })
-            try await analyzer.start(inputSequence: stream)
-
-            let pipe = AudioPipe(target: format, continuation: continuation) { [weak self] value in
-                Task { @MainActor in self?.updateLevel(value) }
-            }
             capture.onStop = { [weak self] message in
                 Task { await self?.fail(message ?? "聲音擷取已停止") }
             }
             phase = .preparing("請在系統畫面同意擷取")
-            try await capture.start(scope: store.scope) { pipe.push($0) }
+            let router = router
+            try await capture.start(scope: store.scope) { router.push($0) }
             guard run == current else {
                 await capture.stop()
                 return
@@ -108,10 +79,145 @@ final class LiveTranslator {
             lastSound = Date()
             phase = .listening
         } catch is CancellationError {
-            await stop()
+            if run == current { await stop() }
         } catch {
-            await fail(error.localizedDescription)
+            if run == current { await fail(error.localizedDescription) }
         }
+    }
+
+    // MARK: Gemini 語音：直接聽聲音翻譯
+
+    private func startVoice(store: AppStore, channel: String, title: String) throws {
+        let key = store.gemini.apiKey
+        guard !key.isEmpty else { throw ServiceError(message: "使用 Gemini 語音前，請先到設定填入 Gemini 金鑰") }
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1,
+                                         interleaved: true) else {
+            throw ServiceError(message: "找不到可用的聲音格式")
+        }
+        // 最多暫存 2 秒，網路變慢時捨棄舊聲音，不讓字幕越來越晚。
+        let (chunks, continuation) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(20))
+        voiceInput = continuation
+        let chunker = PCMChunker(size: 3200) { continuation.yield($0) }
+        router.use(AudioPipe(target: format, onLevel: levelHandler) { chunker.push($0) })
+
+        assembler = TranscriptAssembler()
+        let client = GeminiLiveClient(
+            apiKey: key,
+            instruction: LiveProtocol.instruction(channel: channel, title: title, glossary: store.glossary))
+        voice = client
+        client.onEvent = { [weak self] in self?.receive($0) }
+        client.onGiveUp = { [weak self] message in
+            Task { await self?.fallBack(store: store, reason: message) }
+        }
+        client.start(chunks: chunks)
+    }
+
+    private func receive(_ event: LiveProtocol.Event) {
+        if !event.source.isEmpty || !event.target.isEmpty {
+            assembler.add(source: event.source, target: event.target)
+            while let sentence = assembler.take(force: false) { append(sentence) }
+            // 停頓 1.5 秒就收尾，避免最後半句一直掛著。
+            settle?.cancel()
+            settle = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                self?.flushVoice()
+            }
+        }
+        if event.turnEnded { flushVoice() }
+        partial = assembler.source
+        partialTarget = assembler.target
+    }
+
+    private func flushVoice() {
+        if let sentence = assembler.take(force: true) { append(sentence) }
+        partial = assembler.source
+        partialTarget = assembler.target
+    }
+
+    private func append(_ sentence: TranscriptAssembler.Sentence) {
+        let now = Date().timeIntervalSince1970
+        add(SubtitleLine(start: now, end: now, source: sentence.source, target: sentence.target))
+    }
+
+    /// Gemini 語音連不上時改用手機內建功能，字幕不中斷。
+    private func fallBack(store: AppStore, reason: String) async {
+        guard isRunning else { return }
+        let current = run
+        stopVoice()
+        partial = ""
+        partialTarget = ""
+        do {
+            try await startOnDevice(store: store, current: current)
+            guard run == current else { return }
+            phase = .listening
+            notice = "Gemini 語音無法使用，已改用手機內建翻譯（\(reason)）"
+        } catch { if run == current { await fail(error.localizedDescription) } }
+    }
+
+    private func stopVoice() {
+        voice?.stop()
+        voice = nil
+        voiceInput?.finish()
+        voiceInput = nil
+        router.use(nil)
+        assembler = TranscriptAssembler()
+        settle?.cancel()
+        settle = nil
+    }
+
+    // MARK: 手機內建：先辨識成日文，再翻譯
+
+    private func startOnDevice(store: AppStore, current: Int) async throws {
+        phase = .preparing("檢查日文辨識功能")
+        guard SpeechTranscriber.isAvailable,
+              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "ja-JP")) else {
+            throw ServiceError(message: "這支 iPhone 不支援日文即時辨識")
+        }
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [],
+                                            // 少了 fastResults，第一個字就要等 4 秒以上。
+                                            reportingOptions: [.volatileResults, .fastResults],
+                                            attributeOptions: [])
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            phase = .preparing("下載日文辨識資料，第一次需要幾分鐘")
+            try await request.downloadAndInstall()
+        }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw ServiceError(message: "找不到可用的聲音格式")
+        }
+        let analyzer = SpeechAnalyzer(
+            modules: [transcriber],
+            options: .init(priority: .userInitiated, modelRetention: .processLifetime))
+        phase = .preparing("載入日文辨識資料")
+        try await analyzer.prepareToAnalyze(in: format)
+        guard run == current else { return }
+
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(400))
+        self.analyzer = analyzer
+        input = continuation
+        startTranslating(store: store)
+        tasks.append(Task { [weak self] in
+            do {
+                for try await result in transcriber.results {
+                    self?.receive(String(result.text.characters), isFinal: result.isFinal)
+                }
+            } catch {
+                if !Task.isCancelled { await self?.fail(error.localizedDescription) }
+            }
+        })
+        try await analyzer.start(inputSequence: stream)
+        router.use(AudioPipe(target: format, onLevel: levelHandler) {
+            continuation.yield(AnalyzerInput(buffer: $0))
+        })
+    }
+
+    private var levelHandler: @Sendable (Float) -> Void {
+        { [weak self] value in Task { @MainActor in self?.updateLevel(value) } }
+    }
+
+    private func add(_ line: SubtitleLine) {
+        lines.append(line)
+        if lines.count > 300 { lines.removeFirst(lines.count - 300) }
     }
 
     func stop() async {
@@ -121,13 +227,12 @@ final class LiveTranslator {
         partialTarget = ""
         level = 0
         isSilent = false
+        stopVoice()
         input?.finish()
         input = nil
         wake?.finish()
         wake = nil
         queue = TranslationQueue()
-        settle?.cancel()
-        settle = nil
         isFinalizing = false
         refining = 0
         refined = []
@@ -170,19 +275,18 @@ final class LiveTranslator {
         let now = Date().timeIntervalSince1970
         // 先沿用暫時翻譯，避免整句確定的瞬間中文消失。
         let line = SubtitleLine(start: now, end: now, source: text, target: preview)
-        lines.append(line)
-        if lines.count > 300 { lines.removeFirst(lines.count - 300) }
+        add(line)
         queue.add(line.id)
         wake?.yield()
     }
 
-    /// 文字停止變動 0.7 秒就當作說完，主動要求系統確定這一句，不等系統自己判斷。
+    /// 文字停止變動 1.2 秒就當作說完，主動要求系統確定這一句，不等系統自己判斷。
     /// 用文字而不是音量判斷，因為遊戲實況一直有背景音樂。
     private func scheduleFinalize() {
         settle?.cancel()
         guard !partial.isEmpty else { return }
         settle = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(0.7))
+            try? await Task.sleep(for: .seconds(1.2))
             guard !Task.isCancelled, let self, !self.isFinalizing, let analyzer = self.analyzer else { return }
             self.isFinalizing = true
             // 不受後續新文字取消，否則會中斷整個辨識。

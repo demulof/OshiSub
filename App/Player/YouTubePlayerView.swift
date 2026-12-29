@@ -1,11 +1,12 @@
 import SwiftUI
 import WebKit
 
-/// 官方 YouTube 嵌入播放器。不修改、不遮蓋播放器，字幕一律放在播放器外面。
+/// 官方 YouTube 嵌入播放器。
 struct YouTubePlayerView: UIViewRepresentable {
     let videoID: String
     var onTime: (Double) -> Void
     var onDuration: (Double) -> Void
+    var onPaused: (Bool) -> Void
     var onError: (Int) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -64,7 +65,10 @@ struct YouTubePlayerView: UIViewRepresentable {
                 send('duration', player.getDuration() || 0);
                 setInterval(() => send('time', player.getCurrentTime() || 0), 250);
               },
-              onStateChange: () => send('duration', player.getDuration() || 0),
+              onStateChange: e => {
+                send('duration', player.getDuration() || 0);
+                send('paused', e.data === 2 ? 1 : 0);
+              },
               onError: e => send('error', e.data)
             }
           });
@@ -86,6 +90,7 @@ struct YouTubePlayerView: UIViewRepresentable {
             switch kind {
             case "time": parent.onTime(value)
             case "duration": parent.onDuration(value)
+            case "paused": parent.onPaused(value == 1)
             case "error": parent.onError(Int(value))
             default: break
             }

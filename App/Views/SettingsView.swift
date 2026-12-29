@@ -18,7 +18,7 @@ struct SettingsView: View {
                     Picker("翻譯方式", selection: $store.engine) {
                         ForEach(TranslationEngine.allCases) { Text($0.label).tag($0) }
                     }
-                    if store.engine == .gemini || !store.geminiKey.isEmpty {
+                    if !store.geminiKey.isEmpty {
                         TextField("Gemini 模型", text: $store.geminiModel)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
@@ -26,10 +26,13 @@ struct SettingsView: View {
                         ForEach(CaptureScope.allCases) { Text($0.label).tag($0) }
                     }
                 } header: { Text("即時翻譯") } footer: {
-                    Text("手機內建翻譯不需網路傳送內容。選 Gemini 時，會先顯示內建翻譯，再換成 Gemini 的譯文；辨識出的文字會送到 Google，並計入你的 Gemini 用量。")
+                    Text("「Gemini 語音」會把擷取到的聲音即時送到 Google 翻譯；「手機辨識加 Gemini 修正」只送出辨識後的文字。兩者都計入你的 Gemini 用量，免費額度的內容可能被 Google 用來改進產品。「只用手機內建」不會送出內容。")
                 }
 
                 Section("字幕") {
+                    Picker("全螢幕字幕位置", selection: $store.placement) {
+                        ForEach(CaptionPlacement.allCases) { Text($0.label).tag($0) }
+                    }
                     Toggle("同時顯示日文", isOn: $store.showSource)
                     VStack(alignment: .leading) {
                         Text("中文字幕大小").font(.system(size: store.fontSize, weight: .semibold))

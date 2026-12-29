@@ -12,6 +12,7 @@ struct WatchView: View {
     @State private var isMaking = false
     @State private var makeError: String?
     @State private var makeTask: Task<Void, Never>?
+    @State private var isFullScreen = false
     @State private var languageRequest: TranslationSession.Configuration?
 
     private var video: Video { item.video }
@@ -19,13 +20,26 @@ struct WatchView: View {
     var body: some View {
         GeometryReader { proxy in
             let wide = proxy.size.width > proxy.size.height
-            let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
-            layout {
-                player.frame(width: playerSize(proxy.size, wide).width, height: playerSize(proxy.size, wide).height)
-                panel.frame(maxWidth: .infinity, maxHeight: .infinity)
+            let size = playerSize(proxy.size, wide)
+            // 直向與橫向共用同一個 VStack，轉向時播放器不會重新載入。
+            VStack(spacing: 0) {
+                player.frame(width: size.width, height: size.height)
+                Group { if wide { captionStrip } else { panel } }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .topTrailing) {
+                // 放在播放器右側的空白處，不蓋住播放器。
+                if wide {
+                    sideControls.frame(width: max(44, (proxy.size.width - size.width) / 2))
+                }
+            }
+            .onChange(of: wide, initial: true) { isFullScreen = wide }
         }
-        .background(Theme.paper)
+        .background(isFullScreen ? Color.black : Theme.paper)
+        .toolbar(isFullScreen ? .hidden : .visible, for: .navigationBar)
+        .statusBarHidden(isFullScreen)
+        .persistentSystemOverlays(isFullScreen ? .hidden : .automatic)
         .navigationTitle(store.channelName(for: video))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -50,7 +64,8 @@ struct WatchView: View {
     private func playerSize(_ size: CGSize, _ wide: Bool) -> CGSize {
         let ratio = item.isShorts ? 9.0 / 16 : 16.0 / 9
         if wide {
-            let width = min(size.width * 0.66, size.height * ratio)
+            // 兩側各留 52 點放按鈕，下方留給字幕。
+            let width = min(size.width - 104, (size.height - captionHeight) * ratio)
             return CGSize(width: width, height: width / ratio)
         }
         let height = min(size.width / ratio, size.height * 0.58)
@@ -61,6 +76,60 @@ struct WatchView: View {
         YouTubePlayerView(videoID: video.id, onTime: { time = $0 }, onDuration: { duration = $0 }, onError: { code in
             playerError = [101, 150].contains(code) ? "這支影片不開放在其他 App 播放" : "影片無法播放（代碼 \(code)）"
         })
+    }
+
+    // MARK: 全螢幕
+
+    /// 橫向空間有限，中文字幕最大 24，固定保留兩行。
+    private var captionSize: Double { min(store.fontSize, 24) }
+    private var captionHeight: Double { captionSize * 2.7 + 8 }
+
+    private var caption: String {
+        if translator.isRunning || !translator.lines.isEmpty {
+            if !translator.partialTarget.isEmpty { return translator.partialTarget }
+            return translator.lines.last { !$0.target.isEmpty }?.target ?? ""
+        }
+        return timeline?.line(at: time)?.target ?? ""
+    }
+
+    private var captionStrip: some View {
+        Text(caption)
+            .font(.system(size: captionSize, weight: .semibold))
+            .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .truncationMode(.head)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 24)
+    }
+
+    private var sideControls: some View {
+        VStack(spacing: 12) {
+            Button { rotate(.portrait) } label: {
+                Image(systemName: "arrow.down.right.and.arrow.up.left").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("離開全螢幕")
+            Button { toggleLive() } label: {
+                Image(systemName: translator.isRunning ? "captions.bubble.fill" : "captions.bubble")
+                    .foregroundStyle(translator.isRunning ? Theme.live : .white)
+                    .frame(width: 44, height: 44)
+            }
+            .disabled(isMaking)
+            .accessibilityLabel(translator.isRunning ? "停止翻譯" : "即時翻譯")
+        }
+        .font(.title3)
+        .foregroundStyle(.white)
+        .padding(.top, 8)
+    }
+
+    /// 即使 iPhone 開了直向鎖定，也能用按鈕切換。
+    private func rotate(_ orientation: UIInterfaceOrientationMask) {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        scene?.requestGeometryUpdate(.iOS(interfaceOrientations: orientation)) { _ in }
+    }
+
+    private func toggleLive() {
+        if translator.isRunning { Task { await translator.stop() } } else { beginLive() }
     }
 
     // MARK: 字幕區
@@ -86,9 +155,7 @@ struct WatchView: View {
 
     private var controls: some View {
         HStack(spacing: 12) {
-            Button(translator.isRunning ? "停止翻譯" : "即時翻譯") {
-                if translator.isRunning { Task { await translator.stop() } } else { beginLive() }
-            }
+            Button(translator.isRunning ? "停止翻譯" : "即時翻譯", action: toggleLive)
             .buttonStyle(.borderedProminent)
             .disabled(isMaking)
 
@@ -99,6 +166,11 @@ struct WatchView: View {
             }
             Spacer(minLength: 0)
             if translator.phase == .listening { LevelMeter(level: translator.level) }
+            Button { rotate(.landscapeRight) } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 28, height: 28)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityLabel("全螢幕加字幕")
         }
         .controlSize(.large)
     }

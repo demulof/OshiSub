@@ -57,7 +57,8 @@ struct YouTubePlayerView: UIViewRepresentable {
         function onYouTubeIframeAPIReady() {
           player = new YT.Player('p', {
             videoId: '\(videoID)',
-            playerVars: {playsinline: 1, autoplay: 1, rel: 0, origin: '\(origin)'},
+            // fs: 0 隱藏 YouTube 自己的全螢幕鈕，因為它會蓋掉字幕；改用 App 的全螢幕。
+            playerVars: {playsinline: 1, autoplay: 1, rel: 0, fs: 0, origin: '\(origin)'},
             events: {
               onReady: () => {
                 send('duration', player.getDuration() || 0);

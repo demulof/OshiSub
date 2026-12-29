@@ -51,4 +51,13 @@ check(ta.take(force: true)?.target == "然後" && ta.take(force: true) == nil, "
 ta.add(source: "", target: "對啊"); ta.add(source: "", target: "對啊就是"); check(ta.target == "對啊就是", "cumulative")
 ta = .init(); ta.add(source: "", target: "嗯。"); check(ta.take(force: false) == nil, "short waits")
 
+var sb = SentenceBuilder()
+check(sb.add("それ、高く") == nil && sb.add("になって") == nil && sb.held == "それ、高くになって", "fragments held")
+check(sb.add("てください。") == "それ、高くになっててください。" && sb.held.isEmpty, "joined on ending")
+check(sb.flush() == nil, "empty flush"); _ = sb.add("そのちょっと"); check(sb.flush() == "そのちょっと", "pause flush")
+let long = String(repeating: "あ", count: 60) + "、" + String(repeating: "い", count: 30)
+check(sb.add(long)?.last == "、" && sb.held.count == 30, "long splits at comma")
+check(Caption.tail("短句", limit: 40) == "短句" && Caption.tail("一二三四，五六七八九十", limit: 10) == "五六七八九十", "caption tail")
+ta = .init(); ta.add(source: "", target: String(repeating: "字", count: 81)); check(ta.take(force: false)?.target.count == 81, "voice cap")
+
 print("\(count - failed)/\(count) passed"); exit(failed == 0 ? 0 : 1)

@@ -94,11 +94,11 @@ struct WatchView: View {
 
     private var caption: String {
         if translator.isRunning || !translator.lines.isEmpty {
-            if !translator.partialTarget.isEmpty { return translator.partialTarget }
+            if !translator.partialTarget.isEmpty { return Caption.tail(translator.partialTarget, limit: 40) }
             // 停止說話 6 秒後收起字幕，不讓舊句子一直留在畫面上。
             guard let line = translator.lines.last(where: { !$0.target.isEmpty }),
                   Date().timeIntervalSince1970 - line.end < 6 else { return "" }
-            return line.target
+            return Caption.tail(line.target, limit: 40)
         }
         return timeline?.line(at: time)?.target ?? ""
     }

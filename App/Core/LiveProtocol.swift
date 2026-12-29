@@ -87,7 +87,9 @@ struct TranscriptAssembler {
         }
         var end = target.endIndex
         if !force {
-            guard let mark = target.lastIndex(where: { "。！？!?".contains($0) }) else { return nil }
+            guard let mark = target.lastIndex(where: SentenceBuilder.endings.contains) else {
+                return target.count > SentenceBuilder.maxLength ? take(force: true) : nil
+            }
             end = target.index(after: mark)
             // 太短的句子先留著，和下一句一起顯示，避免一閃而過。
             guard target.distance(from: target.startIndex, to: end) >= 6 else { return nil }

@@ -1,0 +1,32 @@
+import Foundation
+var failed = 0, count = 0
+func check(_ ok: Bool, _ name: String) { count += 1; if !ok { failed += 1; print("FAIL", name) } }
+
+let id = "dQw4w9WgXcQ"
+for u in [id, "https://www.youtube.com/watch?v=\(id)&t=5", "youtu.be/\(id)?si=x", "https://youtube.com/shorts/\(id)?feature=share",
+          "https://m.youtube.com/live/\(id)", " https://www.youtube.com/embed/\(id) "] { check(YouTubeLink.videoID(from: u) == id, u) }
+for u in ["", "hello", "https://evil.com/watch?v=\(id)", "https://notyoutube.com/watch?v=\(id)", "https://youtube.com/@name"] { check(YouTubeLink.videoID(from: u) == nil, "bad " + u) }
+
+check(GeminiClient.seconds("01:05") == 65, "mmss"); check(GeminiClient.seconds("1:00:01") == 3601, "hmmss")
+check(GeminiClient.seconds("5") == nil && GeminiClient.seconds("a:b") == nil && GeminiClient.seconds("") == nil, "bad stamps")
+let subs = GeminiClient.parseSubtitles(#"[{"start":"00:10","end":"00:12","ja":"b","zh":"乙"},{"start":"00:01","end":"00:01","ja":"a","zh":"甲"},{"start":"x","end":"y","ja":"c","zh":"丙"}]"#)
+check(subs.map(\.target) == ["甲", "乙"], "sorted, bad dropped"); check(subs[0].end == 2.5, "min length")
+let t = SubtitleTimeline(subs)
+check(t.line(at: 0) == nil && t.line(at: 1)?.target == "甲" && t.line(at: 5) == nil && t.line(at: 11)?.target == "乙" && t.line(at: 99) == nil, "timeline")
+check(SubtitleTimeline([]).line(at: 1) == nil, "empty timeline")
+
+let g = [GlossaryEntry(source: "歌", target: "X"), GlossaryEntry(source: "歌枠", target: "歌回"), GlossaryEntry(source: "", target: "壞")]
+check(Glossary.apply(g, to: "今日は歌枠です") == "今日は歌回です", "longest first")
+check(Glossary.prompt(g, for: "無関係") == "", "glossary filter")
+
+let v = try JSONDecoder().decode([Video].self, from: Data(#"[{"id":"a","title":"t","type":"stream","status":"live","duration":0,"start_actual":"2026-12-29T08:00:00.000Z","live_viewers":12,"channel":{"id":"UC1","name":"n","english_name":null}},{"id":"b","title":"t","status":"upcoming","start_scheduled":"2026-12-30T08:00:00Z","channel_id":"UC2"}]"#.utf8))
+check(v[0].isLive && v[0].ownerID == "UC1" && v[0].date != nil, "live decode"); check(v[1].isUpcoming && v[1].ownerID == "UC2" && v[1].date != nil, "upcoming decode")
+let r = try HolodexClient(apiKey: "k").request("/users/live", ["channels": "a,b"])
+check(r.url?.absoluteString == "https://holodex.net/api/v2/users/live?channels=a,b" && r.value(forHTTPHeaderField: "X-APIKEY") == "k", "request")
+check((try? HolodexClient(apiKey: "").request("/live")) == nil, "no key")
+
+func resp(_ s: String, _ c: Int) -> Result<String, Error> { Result { try GeminiClient.parseResponse(Data(s.utf8), status: c) } }
+check((try? resp(#"{"candidates":[{"content":{"parts":[{"text":"想","thought":true},{"text":"好"}]}}]}"#, 200).get()) == "好", "gemini ok")
+check((try? resp(#"{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"["}]}}]}"#, 200).get()) == nil, "truncated")
+check((try? resp("<html>", 500).get()) == nil && (try? resp("{}", 200).get()) == nil, "gemini errors")
+print("\(count - failed)/\(count) passed"); exit(failed == 0 ? 0 : 1)

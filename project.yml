@@ -1,0 +1,34 @@
+name: OshiSub
+options:
+  bundleIdPrefix: com.demulof
+  deploymentTarget:
+    iOS: "27.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  OshiSub:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.demulof.oshisub
+        TARGETED_DEVICE_FAMILY: "1,2"
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: 推看
+        CFBundleDevelopmentRegion: zh-Hant
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio, screen-capture]
+        NSScreenCaptureUsageDescription: 用來取得影片播放的聲音，產生中文字幕。畫面內容不會保存。
+        NSSpeechRecognitionUsageDescription: 在手機上把日文語音轉成文字。
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight

@@ -1,0 +1,37 @@
+name: 編譯 iPhone App
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: 核心邏輯測試
+        run: |
+          xcrun swiftc App/Core/*.swift Tests/*.swift -o /tmp/tests
+          /tmp/tests
+      - name: 產生專案
+        run: |
+          which xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: 編譯（不簽章）
+        run: |
+          set -o pipefail
+          xcodebuild -project OshiSub.xcodeproj -scheme OshiSub -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee build.log
+      - name: 打包 IPA
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/OshiSub.app Payload/
+          zip -qry OshiSub.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: OshiSub-ipa, path: OshiSub.ipa }
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: build-log, path: build.log }

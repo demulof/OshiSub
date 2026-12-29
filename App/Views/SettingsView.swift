@@ -1,0 +1,73 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("Holodex 金鑰", text: $store.holodexKey)
+                    SecureField("Gemini 金鑰（選填）", text: $store.geminiKey)
+                    Link("取得 Holodex 金鑰", destination: URL(string: "https://holodex.net/settings")!)
+                    Link("取得 Gemini 金鑰", destination: URL(string: "https://aistudio.google.com/apikey")!)
+                } header: { Text("金鑰") } footer: { Text("金鑰只存在這支 iPhone。") }
+
+                Section {
+                    Picker("翻譯方式", selection: $store.engine) {
+                        ForEach(TranslationEngine.allCases) { Text($0.label).tag($0) }
+                    }
+                    if store.engine == .gemini || !store.geminiKey.isEmpty {
+                        TextField("Gemini 模型", text: $store.geminiModel)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
+                    Picker("擷取範圍", selection: $store.scope) {
+                        ForEach(CaptureScope.allCases) { Text($0.label).tag($0) }
+                    }
+                } header: { Text("即時翻譯") } footer: {
+                    Text("手機內建翻譯不需網路傳送內容。選 Gemini 時，辨識出的文字會送到 Google，並計入你的 Gemini 用量。")
+                }
+
+                Section("字幕") {
+                    Toggle("同時顯示日文", isOn: $store.showSource)
+                    VStack(alignment: .leading) {
+                        Text("中文字幕大小").font(.system(size: store.fontSize, weight: .semibold))
+                        Slider(value: $store.fontSize, in: 16...40, step: 1) { Text("字幕大小") }
+                    }
+                    NavigationLink("譯名詞庫（\(store.glossary.count)）") { GlossaryView() }
+                }
+
+                Section("資料來源") {
+                    Link("直播資料由 Holodex 提供", destination: URL(string: "https://holodex.net")!)
+                    Link("YouTube 服務條款", destination: URL(string: "https://www.youtube.com/t/terms")!)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.paper)
+            .navigationTitle("設定")
+        }
+    }
+}
+
+struct GlossaryView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+        List {
+            ForEach($store.glossary) { $entry in
+                HStack {
+                    TextField("日文", text: $entry.source)
+                    Image(systemName: "arrow.right").foregroundStyle(Theme.faded).accessibilityHidden(true)
+                    TextField("中文", text: $entry.target)
+                }
+            }
+            .onDelete { store.glossary.remove(atOffsets: $0) }
+            Button("新增譯名") { store.glossary.append(GlossaryEntry(source: "", target: "")) }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.paper)
+        .navigationTitle("譯名詞庫")
+    }
+}

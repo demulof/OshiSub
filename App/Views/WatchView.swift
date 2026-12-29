@@ -130,10 +130,11 @@ struct WatchView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     ForEach(translator.lines) { line in
-                        subtitle(line, isLatest: line.id == translator.lines.last?.id)
+                        subtitle(line, isLatest: translator.partial.isEmpty && line.id == translator.lines.last?.id)
                     }
                     if !translator.partial.isEmpty {
-                        Text(translator.partial).font(.callout).foregroundStyle(Theme.faded)
+                        subtitle(SubtitleLine(start: 0, end: 0, source: translator.partial,
+                                              target: translator.partialTarget), isLatest: true)
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
@@ -142,6 +143,7 @@ struct WatchView: View {
             .defaultScrollAnchor(.bottom)
             .onChange(of: translator.lines) { proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: translator.partial) { proxy.scrollTo("end", anchor: .bottom) }
+            .onChange(of: translator.partialTarget) { proxy.scrollTo("end", anchor: .bottom) }
         }
     }
 
@@ -183,7 +185,8 @@ struct WatchView: View {
     private func beginLive() {
         makeError = nil
         if languageRequest == nil {
-            languageRequest = .init(source: LiveTranslator.source, target: LiveTranslator.target)
+            languageRequest = .init(source: LiveTranslator.source, target: LiveTranslator.target,
+                                    preferredStrategy: .lowLatency)
         } else {
             languageRequest?.invalidate()
         }

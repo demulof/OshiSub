@@ -1,4 +1,4 @@
-# 推看（OshiSub）0.1
+# 推看（OshiSub）
 
 在 iPhone 上看 YouTube 直播與影片，並顯示繁體中文字幕。使用時不需要電腦。
 

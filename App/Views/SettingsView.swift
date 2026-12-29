@@ -26,7 +26,7 @@ struct SettingsView: View {
                         ForEach(CaptureScope.allCases) { Text($0.label).tag($0) }
                     }
                 } header: { Text("即時翻譯") } footer: {
-                    Text("手機內建翻譯不需網路傳送內容。選 Gemini 時，辨識出的文字會送到 Google，並計入你的 Gemini 用量。")
+                    Text("手機內建翻譯不需網路傳送內容。選 Gemini 時，會先顯示內建翻譯，再換成 Gemini 的譯文；辨識出的文字會送到 Google，並計入你的 Gemini 用量。")
                 }
 
                 Section("字幕") {
@@ -38,7 +38,8 @@ struct SettingsView: View {
                     NavigationLink("譯名詞庫（\(store.glossary.count)）") { GlossaryView() }
                 }
 
-                Section("資料來源") {
+                Section("關於") {
+                    LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                     Link("直播資料由 Holodex 提供", destination: URL(string: "https://holodex.net")!)
                     Link("YouTube 服務條款", destination: URL(string: "https://www.youtube.com/t/terms")!)
                 }

@@ -29,4 +29,11 @@ func resp(_ s: String, _ c: Int) -> Result<String, Error> { Result { try GeminiC
 check((try? resp(#"{"candidates":[{"content":{"parts":[{"text":"想","thought":true},{"text":"好"}]}}]}"#, 200).get()) == "好", "gemini ok")
 check((try? resp(#"{"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"["}]}}]}"#, 200).get()) == nil, "truncated")
 check((try? resp("<html>", 500).get()) == nil && (try? resp("{}", 200).get()) == nil, "gemini errors")
+var q = TranslationQueue(); let a = UUID(), b = UUID()
+check(q.next() == nil, "queue empty")
+q.setPartial("うわ"); check(q.next() == nil, "short partial skipped")
+q.setPartial("うわ綺麗"); check(q.next() == .partial("うわ綺麗") && q.next() == nil, "partial once")
+q.setPartial("うわ綺麗だ"); q.add(a); q.add(b)
+check(q.next() == .line(b) && q.next() == .line(a) && q.next() == nil, "newest first, none dropped, stale partial cleared")
+
 print("\(count - failed)/\(count) passed"); exit(failed == 0 ? 0 : 1)

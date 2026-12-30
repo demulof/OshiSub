@@ -51,14 +51,34 @@ check(ta.take(force: true)?.target == "然後" && ta.take(force: true) == nil, "
 ta.add(source: "", target: "對啊"); ta.add(source: "", target: "對啊就是"); check(ta.target == "對啊就是", "cumulative")
 ta = .init(); ta.add(source: "", target: "嗯。"); check(ta.take(force: false) == nil, "short waits")
 
-var sb = SentenceBuilder()
-check(sb.add("それ、高く") == nil && sb.add("になって") == nil && sb.held == "それ、高くになって", "fragments held")
-check(sb.add("てください。") == "それ、高くになっててください。" && sb.held.isEmpty, "joined on ending")
-check(sb.flush() == nil, "empty flush"); _ = sb.add("そのちょっと"); check(sb.flush() == "そのちょっと", "pause flush")
-let long = String(repeating: "あ", count: 60) + "、" + String(repeating: "い", count: 30)
-check(sb.add(long)?.last == "、" && sb.held.count == 30, "long splits at comma")
+// 截圖裡的情況：連續說話、系統一直不確定，每次多幾個字。
+let talk = "そうなんだ幽霊がいたりとかあったらしいのよちょっていなんかその画面の切り替えを忘れてたのコーデがいねおっかいね明るくできるそうそうそうそうここでほら色がはいじゃ行くね。ここはまだねわかりやすそうだけどうんこんな感じうん"
+var seg = LiveSegmenter(), out: [String] = [], longest = 0
+for n in stride(from: 3, through: talk.count, by: 3) {
+    out += seg.update(String(talk.prefix(n)))
+    longest = max(longest, seg.open.count)
+}
+out += seg.finalize(talk)
+if let last = seg.flush() { out.append(last) }
+print(out.joined(separator: " / "), "longest", longest)
+check(out.joined() == talk, "nothing lost or repeated")
+check(longest <= LiveSegmenter.hardLimit + 6 && out.allSatisfy { $0.count <= LiveSegmenter.hardLimit } && out.count >= 3, "bounded")
+// 切開之後系統改寫前文並補標點，不可重複或漏字。
+seg = .init()
+_ = seg.update("これは昨日の話なんですけど友達と一緒に買い物に行ってき"); let first = seg.update("これは昨日の話なんですけど友達と一緒に買い物に行ってきて")
+check(first == ["これは昨日の話なんですけど"], "clause cut \(first)")
+check(seg.finalize("これはきのうの話なんですけど、友達と一緒に買い物に行ってきました。") == ["友達と一緒に買い物に行ってきました。"] && seg.open.isEmpty, "realigned")
+// 短片段不可切碎。
+seg = .init()
+check(seg.update("それ高く").isEmpty && seg.update("それ高くになって").isEmpty && seg.finalize("それ高くになって").isEmpty && seg.update("てください").isEmpty && seg.finalize("てください。") == ["それ高くになってください。"].map { _ in "それ高くになっててください。" }, "fragments joined")
+// 停頓收尾後，系統才補上句號。
+seg = .init(); _ = seg.update("うわ綺麗"); check(seg.flush() == "うわ綺麗" && seg.finalize("うわ綺麗。").isEmpty && seg.open.isEmpty, "late period ignored")
+_ = seg.update("次いこう"); check(seg.open == "次いこう" && seg.finalize("次いこう！") == ["次いこう！"], "next sentence")
+seg = .init(); check(seg.flush() == nil && seg.update("").isEmpty && seg.finalize("").isEmpty, "empty segmenter")
+
 check(Caption.tail("短句", limit: 40) == "短句" && Caption.tail("一二三四，五六七八九十", limit: 10) == "五六七八九十", "caption tail")
-ta = .init(); ta.add(source: "", target: String(repeating: "字", count: 81)); check(ta.take(force: false)?.target.count == 81, "voice cap")
+ta = .init(); ta.add(source: "", target: String(repeating: "字", count: 49)); check(ta.take(force: false)?.target.count == 49, "voice cap")
+ta = .init(); ta.add(source: "", target: String(repeating: "字", count: 20) + "，" + String(repeating: "字", count: 15)); check(ta.take(force: false)?.target.count == 21 && ta.target.count == 15, "voice comma")
 
 let cid = "123-abc.apps.googleusercontent.com"
 check(GoogleOAuth.isValid(clientID: cid) && !GoogleOAuth.isValid(clientID: ".apps.googleusercontent.com") && !GoogleOAuth.isValid(clientID: "x"), "client id")

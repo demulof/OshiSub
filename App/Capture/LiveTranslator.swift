@@ -32,9 +32,7 @@ final class LiveTranslator {
     @ObservationIgnored private var queue = TranslationQueue()
     @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var settle: Task<Void, Never>?
-    @ObservationIgnored private var isFinalizing = false
-    @ObservationIgnored private var sentence = SentenceBuilder()
-    @ObservationIgnored private var volatile = ""
+    @ObservationIgnored private var segmenter = LiveSegmenter()
     @ObservationIgnored private var refining = 0
     /// 已換成 Gemini 譯文的句子，內建翻譯晚到時不可蓋掉。
     @ObservationIgnored private var refined: Set<UUID> = []
@@ -127,7 +125,7 @@ final class LiveTranslator {
             }
         }
         // 一輪結束不代表句子說完，沒有句尾標點就繼續接下去。
-        if event.turnEnded, SentenceBuilder.isComplete(assembler.target) { flushVoice() }
+        if event.turnEnded, LiveSegmenter.isComplete(assembler.target) { flushVoice() }
         partial = assembler.source
         partialTarget = assembler.target
     }
@@ -236,9 +234,7 @@ final class LiveTranslator {
         wake?.finish()
         wake = nil
         queue = TranslationQueue()
-        sentence = SentenceBuilder()
-        volatile = ""
-        isFinalizing = false
+        segmenter = LiveSegmenter()
         refining = 0
         refined = []
         tasks.forEach { $0.cancel() }
@@ -262,60 +258,43 @@ final class LiveTranslator {
 
     private func receive(_ text: String, isFinal: Bool) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isFinal {
-            volatile = ""
-            if let sentence = sentence.add(text) { commit(sentence) }
-        } else {
-            guard text != volatile else { return }
-            volatile = text
+        let before = segmenter.open
+        let sentences = isFinal ? segmenter.finalize(text) : segmenter.update(text)
+        guard !sentences.isEmpty || segmenter.open != before else { return }
+        for (index, sentence) in sentences.enumerated() {
+            // 只有整段剛好收成一句時，暫時翻譯才對得上，可以先沿用。
+            let isWhole = index == 0 && sentences.count == 1 && segmenter.open.isEmpty
+            commit(sentence, preview: isWhole ? partialTarget : "")
         }
-        showOpenSentence()
+        showOpenSentence(cleared: !sentences.isEmpty)
         scheduleCommit()
     }
 
-    /// 顯示還沒說完的整句：已確定的前半段，加上正在辨識的後半段。
-    private func showOpenSentence() {
-        partial = sentence.held + volatile
-        if partial.isEmpty { partialTarget = "" }
+    private func showOpenSentence(cleared: Bool) {
+        partial = segmenter.open
+        if cleared || partial.isEmpty { partialTarget = "" }
         queue.setPartial(partial)
         wake?.yield()
     }
 
-    private func commit(_ text: String) {
+    private func commit(_ text: String, preview: String) {
         let now = Date().timeIntervalSince1970
-        // 先沿用暫時翻譯，避免整句確定的瞬間中文消失。
-        let line = SubtitleLine(start: now, end: now, source: text, target: partialTarget)
-        partialTarget = ""
+        let line = SubtitleLine(start: now, end: now, source: text, target: preview)
         add(line)
         queue.add(line.id)
         wake?.yield()
     }
 
-    /// 2.5 秒沒有新內容才當作說完。中途的短暫停頓不斷句，避免一句話被切碎。
+    /// 1.8 秒沒有新內容就當作說完。
     /// 用文字而不是音量判斷，因為遊戲實況一直有背景音樂。
     private func scheduleCommit() {
         settle?.cancel()
         guard !partial.isEmpty else { return }
         settle = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.5))
-            guard !Task.isCancelled else { return }
-            self?.finishSentence()
-        }
-    }
-
-    private func finishSentence() {
-        guard !volatile.isEmpty else {
-            if let sentence = sentence.flush() { commit(sentence) }
-            showOpenSentence()
-            return
-        }
-        // 後半段還沒確定，先請系統確定；結果送回來後會再次計時收尾。
-        guard !isFinalizing, let analyzer else { return }
-        isFinalizing = true
-        // 獨立執行，不受後續新文字取消，否則會中斷整個辨識。
-        Task { [weak self] in
-            try? await analyzer.finalize(through: nil)
-            self?.isFinalizing = false
+            try? await Task.sleep(for: .seconds(1.8))
+            guard !Task.isCancelled, let self else { return }
+            if let sentence = self.segmenter.flush() { self.commit(sentence, preview: self.partialTarget) }
+            self.showOpenSentence(cleared: true)
         }
     }
 
@@ -329,6 +308,8 @@ final class LiveTranslator {
                 while let job = self?.nextJob() {
                     guard !Task.isCancelled else { return }
                     await self?.perform(job, session: session, store: store)
+                    // 暫時翻譯最快 0.4 秒更新一次，太頻繁會看不清楚。
+                    if case .partial = job { try? await Task.sleep(for: .seconds(0.4)) }
                 }
             }
         })

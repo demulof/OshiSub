@@ -229,25 +229,55 @@ struct WatchView: View {
     }
 
     private var liveSubtitles: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(translator.lines) { line in
-                        subtitle(line, isLatest: translator.partial.isEmpty && line.id == translator.lines.last?.id)
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        ForEach(translator.lines) { line in
+                            pastLine(line, isLatest: line.id == translator.lines.last?.id)
+                        }
+                        Color.clear.frame(height: 1).id("end")
                     }
-                    if !translator.partial.isEmpty {
-                        subtitle(SubtitleLine(start: 0, end: 0, source: translator.partial,
-                                              target: translator.partialTarget), isLatest: true)
-                    }
-                    Color.clear.frame(height: 1).id("end")
+                    .padding(16)
                 }
-                .padding(16)
+                .defaultScrollAnchor(.bottom)
+                .onChange(of: translator.lines) { proxy.scrollTo("end", anchor: .bottom) }
             }
-            .defaultScrollAnchor(.bottom)
-            .onChange(of: translator.lines) { proxy.scrollTo("end", anchor: .bottom) }
-            .onChange(of: translator.partial) { proxy.scrollTo("end", anchor: .bottom) }
-            .onChange(of: translator.partialTarget) { proxy.scrollTo("end", anchor: .bottom) }
+            Rectangle().fill(Theme.rule).frame(height: 1)
+            openSentence
         }
+    }
+
+    /// 已說完的句子。大小固定，之後只會更新譯文。
+    private func pastLine(_ line: SubtitleLine, isLatest: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(line.target.isEmpty ? "…" : line.target)
+                .font(.system(size: store.fontSize * 0.8, weight: .semibold))
+                .foregroundStyle(isLatest ? Theme.ink : Theme.faded)
+            if store.showSource { Text(line.source).font(.footnote).foregroundStyle(Theme.faded) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .textSelection(.enabled)
+    }
+
+    /// 正在說的句子。固定保留三行中文、兩行日文的高度，內容更新時畫面不會上下跳動。
+    private var openSentence: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(translator.partialTarget)
+                .font(.system(size: store.fontSize, weight: .semibold))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(3, reservesSpace: true)
+                .minimumScaleFactor(0.7)
+            if store.showSource {
+                Text(translator.partial)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.faded)
+                    .lineLimit(2, reservesSpace: true)
+                    .truncationMode(.head)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
     }
 
     @ViewBuilder

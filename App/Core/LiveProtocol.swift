@@ -87,10 +87,13 @@ struct TranscriptAssembler {
         }
         var end = target.endIndex
         if !force {
-            guard let mark = target.lastIndex(where: SentenceBuilder.endings.contains) else {
-                return target.count > SentenceBuilder.maxLength ? take(force: true) : nil
+            if let mark = target.lastIndex(where: LiveSegmenter.endings.contains) {
+                end = target.index(after: mark)
+            } else if target.count > 32, let comma = target.lastIndex(of: "，") {
+                end = target.index(after: comma)
+            } else {
+                return target.count > 48 ? take(force: true) : nil
             }
-            end = target.index(after: mark)
             // 太短的句子先留著，和下一句一起顯示，避免一閃而過。
             guard target.distance(from: target.startIndex, to: end) >= 6 else { return nil }
         }

@@ -22,7 +22,7 @@ final class GoogleAuth: NSObject {
         }
         let callback: URL = try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(
-                url: url, callback: .customScheme(GoogleOAuth.scheme(clientID: clientID))) { url, error in
+                url: url, callback: .customScheme(GoogleOAuth.scheme(clientID: clientID))) { @Sendable url, error in
                 if let url { continuation.resume(returning: url) } else {
                     continuation.resume(throwing: error ?? CancellationError())
                 }

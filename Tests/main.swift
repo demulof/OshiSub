@@ -78,4 +78,23 @@ check(VideoList.live([vid("a", "live", "P", 1)], [vid("a", "live", "P", 1), vid(
 let t0 = Video.parseDate("2026-12-29T00:00:00Z")!
 check(VideoList.upcoming([], [vid("free", "upcoming", "P", 0, "2027-12-31T00:00:00Z"), vid("z", "upcoming", "P", 0, "2026-12-30T00:00:00Z"), vid("y", "upcoming", "P", 0, "2026-12-29T05:00:00Z")], now: t0).map(\.id) == ["y", "z"], "upcoming window")
 
+func scans() async throws {
+for _ in 0..<20 {
+    let all = (0..<300).map { "UC\($0)" }
+    let r = try await ChannelScanner.scan(all) { id in
+        try await Task.sleep(nanoseconds: UInt64.random(in: 1...500_000))
+        return id.hasSuffix("7") ? nil : [id + "-a", id + "-b"]
+    }
+    check(Set(r.missing) == Set(all.filter { $0.hasSuffix("7") }) && r.missing.count == 30, "scan missing")
+    check(Set(r.ids).count == 540 && r.ids.count == 540, "scan ids")
+}
+do {
+    _ = try await ChannelScanner.scan(["a", "b", "c"]) { if $0 == "b" { throw ServiceError(message: "x") }; return [$0] }
+    check(false, "scan error")
+} catch { check((error as? ServiceError)?.message == "x", "scan error") }
+let none = try await ChannelScanner.scan([]) { _ in nil }
+check(none.ids.isEmpty && none.missing.isEmpty, "scan empty")
+
+}
+try await scans()
 print("\(count - failed)/\(count) passed"); exit(failed == 0 ? 0 : 1)

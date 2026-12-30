@@ -46,6 +46,7 @@ final class AppStore {
     private(set) var subscribedVideos: [Video] = []
     @ObservationIgnored private var noStreamsUntil: [String: Date] { didSet { save(noStreamsUntil, "noStreamsUntil") } }
     @ObservationIgnored private var lastSubscriptionRefresh = Date.distantPast
+    @ObservationIgnored private var stoppedDuringScan = UserDefaults.standard.bool(forKey: "isScanning")
 
     private(set) var videos: [Video] = []
     private(set) var recent: [Video] = []
@@ -96,9 +97,8 @@ final class AppStore {
         isLoading = true
         defer { isLoading = false }
         errorText = nil
-        async let pinnedDone: Void = refreshPinned()
-        async let subscribedDone: Void = refreshSubscriptions(force: force)
-        _ = await (pinnedDone, subscribedDone)
+        await refreshPinned()
+        await refreshSubscriptions(force: force)
     }
 
     private func refreshPinned() async {
@@ -124,40 +124,27 @@ final class AppStore {
     private func refreshSubscriptions(force: Bool) async {
         guard google.isSignedIn else { return }
         guard Date().timeIntervalSince(lastSubscriptionRefresh) > (force ? 60 : 600) else { return }
+        // 上次更新到一半就關閉，可能是閃退。不自動重試，避免每次開啟都卡在同一個地方。
+        if stoppedDuringScan, !force {
+            errorText = "上次更新訂閱時 App 意外關閉，已暫停自動更新。下拉畫面可以重試。"
+            return
+        }
+        stoppedDuringScan = false
+        defaults.set(true, forKey: "isScanning")
+        defer { defaults.set(false, forKey: "isScanning") }
         do {
             let client = YouTubeClient(accessToken: try await google.accessToken(clientID: googleClientID))
             subscriptions = try await client.subscriptions()
             let now = Date()
             let targets = subscriptions.map(\.id).filter { (noStreamsUntil[$0] ?? .distantPast) < now }
-            let (ids, missing) = try await Self.streamIDs(of: targets, client: client)
+            let found = try await ChannelScanner.scan(targets) { try await client.streamIDs(channelID: $0) }
             // 從不直播的頻道 3 天後才再檢查，節省額度。
-            for id in missing { noStreamsUntil[id] = now.addingTimeInterval(3 * 86400) }
-            subscribedVideos = try await client.liveAndUpcoming(ids: ids)
+            var skipped = noStreamsUntil
+            for id in found.missing { skipped[id] = now.addingTimeInterval(3 * 86400) }
+            noStreamsUntil = skipped
+            subscribedVideos = try await client.liveAndUpcoming(ids: found.ids)
             lastSubscriptionRefresh = Date()
         } catch { report(error) }
-    }
-
-    /// 同時最多 8 個請求。
-    private nonisolated static func streamIDs(
-        of channels: [String], client: YouTubeClient) async throws -> (ids: [String], missing: [String]) {
-        try await withThrowingTaskGroup(of: (String, [String]?).self) { group in
-            var waiting = channels.makeIterator()
-            func addNext() {
-                guard let id = waiting.next() else { return }
-                group.addTask {
-                    do { return (id, try await client.streamIDs(channelID: id)) } catch is YouTubeClient.NotFound {
-                        return (id, nil)
-                    }
-                }
-            }
-            for _ in 0..<8 { addNext() }
-            var ids: [String] = [], missing: [String] = []
-            while let (channel, found) = try await group.next() {
-                if let found { ids += found } else { missing.append(channel) }
-                addNext()
-            }
-            return (ids, missing)
-        }
     }
 
     func signIn() async {

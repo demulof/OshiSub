@@ -79,16 +79,19 @@ struct YouTubeClient {
 
     // MARK: 直播
 
-    /// 頻道「直播」分頁最近的影片 ID。沒有直播分頁的頻道會丟出 NotFound。
-    func streamIDs(channelID: String) async throws -> [String] {
+    /// 頻道「直播」分頁最近的影片 ID。沒有直播分頁的頻道回傳 nil。
+    func streamIDs(channelID: String) async throws -> [String]? {
         struct Page: Decodable {
             struct Item: Decodable { let contentDetails: Details }
             struct Details: Decodable { let videoId: String }
             let items: [Item]?
         }
-        let data = try await get("playlistItems", [
-            "part": "contentDetails", "playlistId": Self.streamPlaylist(channelID: channelID), "maxResults": "8",
-        ])
+        let data: Data
+        do {
+            data = try await get("playlistItems", [
+                "part": "contentDetails", "playlistId": Self.streamPlaylist(channelID: channelID), "maxResults": "8",
+            ])
+        } catch is NotFound { return nil }
         return (try JSONDecoder().decode(Page.self, from: data).items ?? []).map(\.contentDetails.videoId)
     }
 

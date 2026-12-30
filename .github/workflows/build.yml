@@ -15,6 +15,10 @@ jobs:
         run: |
           xcrun swiftc App/Core/*.swift Tests/*.swift -o /tmp/tests
           /tmp/tests
+          # 正式版會最佳化，部分編譯器錯誤只在這時出現，所以同樣要測。
+          xcrun swiftc -O App/Core/*.swift Tests/*.swift -o /tmp/tests-release
+          /tmp/tests-release
+          if grep -rnE 'TaskGroup\(of: \(|async let' App; then echo "這些寫法在 Swift 6.4 會閃退"; exit 1; fi
       - name: 產生專案
         run: |
           which xcodegen || brew install xcodegen

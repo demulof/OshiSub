@@ -52,7 +52,7 @@ final class LiveTranslator {
 
     func start(store: AppStore, glossary: Glossary, channel: String, title: String) async {
         guard !isRunning else { return }
-        self.glossary = self.glossary
+        self.glossary = glossary
         run += 1
         let current = run
         notice = nil

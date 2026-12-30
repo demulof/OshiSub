@@ -37,6 +37,7 @@ final class LiveTranslator {
     /// 已換成 Gemini 譯文的句子，內建翻譯晚到時不可蓋掉。
     @ObservationIgnored private var refined: Set<UUID> = []
     @ObservationIgnored private var lastSound = Date()
+    @ObservationIgnored private var glossary = Glossary(custom: [])
     @ObservationIgnored private var run = 0
 
     var isRunning: Bool {
@@ -49,8 +50,9 @@ final class LiveTranslator {
     static let source = Locale.Language(identifier: "ja")
     static let target = Locale.Language(identifier: "zh-Hant")
 
-    func start(store: AppStore, channel: String, title: String) async {
+    func start(store: AppStore, glossary: Glossary, channel: String, title: String) async {
         guard !isRunning else { return }
+        self.glossary = self.glossary
         run += 1
         let current = run
         notice = nil
@@ -103,7 +105,7 @@ final class LiveTranslator {
         assembler = TranscriptAssembler()
         let client = GeminiLiveClient(
             apiKey: key,
-            instruction: LiveProtocol.instruction(channel: channel, title: title, glossary: store.glossary))
+            instruction: LiveProtocol.instruction(channel: channel, title: title, glossary: glossary))
         voice = client
         client.onEvent = { [weak self] in self?.receive($0) }
         client.onGiveUp = { [weak self] message in
@@ -328,7 +330,7 @@ final class LiveTranslator {
             if store.engine == .gemini { refine(line, store: store) }
         }
         do {
-            let result = try await session.translate(Glossary.apply(store.glossary, to: source)).targetText
+            let result = try await session.translate(glossary.apply(to: source)).targetText
             switch job {
             case .partial(let text):
                 // 翻譯期間可能已經說完，只在還是同一段話時更新。
@@ -348,7 +350,7 @@ final class LiveTranslator {
         let current = run
         let index = lines.firstIndex { $0.id == line.id } ?? lines.count
         let context = lines[..<index].suffix(4).map(\.source)
-        let client = store.gemini, glossary = store.glossary
+        let client = store.gemini, glossary = self.glossary
         Task { [weak self] in
             do {
                 let result = try await client.translate(line.source, context: context, glossary: glossary)

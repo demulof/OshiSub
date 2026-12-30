@@ -15,9 +15,9 @@ let t = SubtitleTimeline(subs)
 check(t.line(at: 0) == nil && t.line(at: 1)?.target == "甲" && t.line(at: 5) == nil && t.line(at: 11)?.target == "乙" && t.line(at: 99) == nil, "timeline")
 check(SubtitleTimeline([]).line(at: 1) == nil, "empty timeline")
 
-let g = [GlossaryEntry(source: "歌", target: "X"), GlossaryEntry(source: "歌枠", target: "歌回"), GlossaryEntry(source: "", target: "壞")]
-check(Glossary.apply(g, to: "今日は歌枠です") == "今日は歌回です", "longest first")
-check(Glossary.prompt(g, for: "無関係") == "", "glossary filter")
+let g = Glossary(custom: [GlossaryEntry(source: "歌", target: "X"), GlossaryEntry(source: "歌枠", target: "歌回"), GlossaryEntry(source: "", target: "壞")])
+check(g.apply(to: "今日は歌枠です") == "今日は歌回です", "longest first")
+check(g.prompt(for: "無関係") == "", "glossary filter")
 
 let v = try JSONDecoder().decode([Video].self, from: Data(#"[{"id":"a","title":"t","type":"stream","status":"live","duration":0,"start_actual":"2026-12-29T08:00:00.000Z","live_viewers":12,"channel":{"id":"UC1","name":"n","english_name":null}},{"id":"b","title":"t","status":"upcoming","start_scheduled":"2026-12-30T08:00:00Z","channel_id":"UC2"}]"#.utf8))
 check(v[0].isLive && v[0].ownerID == "UC1" && v[0].date != nil, "live decode"); check(v[1].isUpcoming && v[1].ownerID == "UC2" && v[1].date != nil, "upcoming decode")
@@ -97,6 +97,27 @@ func vid(_ id: String, _ st: String, _ ch: String, _ n: Int = 0, _ at: String? =
 check(VideoList.live([vid("a", "live", "P", 1)], [vid("a", "live", "P", 1), vid("b", "live", "Q", 9), vid("c", "live", "R", 99)], pinned: ["P"]).map(\.id) == ["a", "c", "b"], "merge live")
 let t0 = Video.parseDate("2026-12-29T00:00:00Z")!
 check(VideoList.upcoming([], [vid("free", "upcoming", "P", 0, "2027-12-31T00:00:00Z"), vid("z", "upcoming", "P", 0, "2026-12-30T00:00:00Z"), vid("y", "upcoming", "P", 0, "2026-12-29T05:00:00Z")], now: t0).map(\.id) == ["y", "z"], "upcoming window")
+
+let bt = BuiltinGlossary.terms
+check(bt.count == 697 && Set(bt.map(\.source)).count == 697 && BuiltinGlossary.categories.count == 14, "builtin loaded \(bt.count)")
+check(bt.first { $0.source == "みこち" }?.target == "mikochi" && bt.first { $0.source == "げんぬ" }?.target == "こかげ", "user edits kept")
+func gr(_ c: String, _ o: String = "", _ t: String = "") -> Set<VTuberGroup> { BuiltinGlossary.groups(channel: c, org: o, title: t) }
+check(gr("Miko Ch. さくらみこ") == [.hololive] && gr("x", "Hololive") == [.hololive] && gr("x", "VSpo") == [.vspo] && gr("Kanae Channel", "Nijisanji") == [.nijisanji], "groups")
+check(gr("叶 / Kanae") == [.nijisanji] && gr("願いが叶う") == [] && gr("個人勢ちゃん", "", "雑談") == [], "short names")
+check(gr("兎田ぺこら", "", "葛葉さんと花芽すみれさん") == [.hololive, .vspo], "collab")
+let pg = Glossary(custom: [GlossaryEntry(source: "ぺこーら", target: "我"), GlossaryEntry(source: "雑談", target: "")], channel: "兎田ぺこら", org: "", title: "")
+check(pg.apply(to: "ぺこーらと宝鐘マリンの雑談") == "我と寶鐘瑪琳の雑談", "custom wins \(pg.apply(to: "ぺこーらと宝鐘マリンの雑談"))")
+check(!pg.prompt().contains("葛葉") && !pg.prompt().contains("雑談→") && pg.prompt().hasPrefix("ぺこーら→我"), "prompt scope")
+let ng = Glossary(custom: [], channel: "", org: "Nijisanji", title: "")
+check(ng.apply(to: "フレンドとマナーの話、フレンさん") == "フレンドとマナーの話、芙蓮さん", "word edges \(ng.apply(to: "フレンドとマナーの話、フレンさん"))")
+check(ng.apply(to: "無理に叶える") == "無理に叶える" && ng.prompt(for: "ひばさん").contains("ひば→雲雀"), "short is hint only")
+for o in ["Hololive", "VSpo", "Nijisanji"] {
+    let x = Glossary(custom: [], channel: "", org: o, title: ""), full = x.prompt(), cut = x.prompt(limit: 3500)
+    print(o, x.builtin.count, "terms", full.count, "chars, voice", cut.split(separator: "\n").count, cut.count)
+    check(cut.count <= 3500 && x.builtin.filter { $0.group != nil }.allSatisfy { cut.contains($0.source + "→" + $0.target) }, "names fit \(o)")
+}
+let started = Date(); for _ in 0..<100 { _ = ng.apply(to: String(repeating: "今日はフレンドと歌枠の話", count: 5)) }
+print("apply ms", Date().timeIntervalSince(started) * 10)
 
 func scans() async throws {
 for _ in 0..<20 {

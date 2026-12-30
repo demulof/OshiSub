@@ -12,8 +12,8 @@ struct GeminiClient {
 
     // MARK: 影片：整支影片一次產生有時間軸的字幕
 
-    func subtitles(videoID: String, glossary: [GlossaryEntry]) async throws -> [SubtitleLine] {
-        let terms = Glossary.prompt(glossary)
+    func subtitles(videoID: String, glossary: Glossary) async throws -> [SubtitleLine] {
+        let terms = glossary.prompt()
         let prompt = """
         這是日文 VTuber 影片。請把所有說話內容逐句轉成日文，並翻譯成自然口語的台灣繁體中文。
         每句最長約 6 秒，太長就拆開。沒有人說話的地方不要產生字幕，聽不清楚的不要猜。
@@ -38,8 +38,8 @@ struct GeminiClient {
 
     // MARK: 直播：單句翻譯
 
-    func translate(_ text: String, context: [String], glossary: [GlossaryEntry]) async throws -> String {
-        let terms = Glossary.prompt(glossary, for: text)
+    func translate(_ text: String, context: [String], glossary: Glossary) async throws -> String {
+        let terms = glossary.prompt(for: text)
         let prompt = """
         把 VTuber 直播的日文語音辨識結果翻成自然口語的台灣繁體中文。辨識可能有同音錯字，請依前文修正。
         只輸出譯文，不要解釋。

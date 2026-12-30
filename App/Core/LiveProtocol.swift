@@ -27,13 +27,14 @@ enum LiveProtocol {
         json(["realtimeInput": ["audio": ["data": pcm.base64EncodedString(), "mimeType": "audio/pcm;rate=16000"]]])
     }
 
-    static func instruction(channel: String, title: String, glossary: [GlossaryEntry]) -> String {
+    static func instruction(channel: String, title: String, glossary: Glossary) -> String {
         var lines = ["這是日文 VTuber 的直播或影片。請翻成自然口語的台灣繁體中文，保留說話的語氣。",
                      "人名、遊戲名與網路用語請依內容判斷，不要逐字直譯。"]
         if !channel.isEmpty { lines.append("頻道：\(channel)") }
         if !title.isEmpty { lines.append("標題：\(title)") }
-        let terms = Glossary.prompt(glossary)
-        if !terms.isEmpty { lines.append("固定譯名：\n" + terms) }
+        // 語音模式的免費額度以每分鐘計算，譯名表控制在 3,500 字內。
+        let terms = glossary.prompt(limit: 3500)
+        if !terms.isEmpty { lines.append("固定譯名（聽到這些詞時使用，沒聽到就忽略）：\n" + terms) }
         return lines.joined(separator: "\n")
     }
 

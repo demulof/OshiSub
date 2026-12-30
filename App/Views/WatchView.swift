@@ -54,7 +54,7 @@ struct WatchView: View {
             // 第一次使用時，系統會詢問是否下載日文與繁中語言資料。
             do {
                 try await session.prepareTranslation()
-                await translator.start(store: store, channel: store.channelName(for: video), title: title)
+                await translator.start(store: store, glossary: store.activeGlossary(for: video), channel: store.channelName(for: video), title: title)
             } catch { makeError = "需要先下載翻譯語言資料才能開始" }
         }
         .onAppear {
@@ -331,7 +331,7 @@ struct WatchView: View {
         makeTask = Task {
             defer { isMaking = false }
             do {
-                let lines = try await store.gemini.subtitles(videoID: video.id, glossary: store.glossary)
+                let lines = try await store.gemini.subtitles(videoID: video.id, glossary: store.activeGlossary(for: video))
                 store.cache(lines, for: video.id)
                 timeline = SubtitleTimeline(lines)
             } catch {

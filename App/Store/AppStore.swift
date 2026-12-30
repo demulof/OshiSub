@@ -29,7 +29,9 @@ enum CaptionPlacement: String, CaseIterable, Identifiable {
 @MainActor @Observable
 final class AppStore {
     var pinned: [Channel] { didSet { save(pinned, "pinned") } }
+    /// 自訂譯名，包含對內建詞的修改。
     var glossary: [GlossaryEntry] { didSet { save(glossary, "glossary") } }
+    var usesBuiltinGlossary: Bool { didSet { defaults.set(usesBuiltinGlossary, forKey: "usesBuiltinGlossary") } }
     var engine: TranslationEngine { didSet { defaults.set(engine.rawValue, forKey: "engine") } }
     var scope: CaptureScope { didSet { defaults.set(scope.rawValue, forKey: "scope") } }
     var placement: CaptionPlacement { didSet { defaults.set(placement.rawValue, forKey: "placement") } }
@@ -64,7 +66,17 @@ final class AppStore {
         googleClientID = d.string(forKey: "googleClientID") ?? ""
         subscriptions = load("subscriptions") ?? []
         noStreamsUntil = load("noStreamsUntil") ?? [:]
-        glossary = load("glossary") ?? Glossary.starter
+        var own: [GlossaryEntry] = load("glossary") ?? []
+        // 0.3 以前預設放入的 6 個詞已改由內建詞庫提供，沒改過的就移除，使用者自己加的保留。
+        if !d.bool(forKey: "glossaryMigrated") {
+            let old = ["てぇてぇ": "好尊", "スパチャ": "SC", "メンバーシップ": "會員",
+                       "凸待ち": "等人連線", "歌枠": "歌回", "切り抜き": "精華剪輯"]
+            own.removeAll { old[$0.source] == $0.target }
+            d.set(try? JSONEncoder().encode(own), forKey: "glossary")
+            d.set(true, forKey: "glossaryMigrated")
+        }
+        glossary = own
+        usesBuiltinGlossary = d.object(forKey: "usesBuiltinGlossary") as? Bool ?? true
         engine = TranslationEngine(rawValue: d.string(forKey: "engine") ?? "") ?? .onDevice
         scope = CaptureScope(rawValue: d.string(forKey: "scope") ?? "") ?? .display
         placement = CaptionPlacement(rawValue: d.string(forKey: "placement") ?? "") ?? .overlay
@@ -90,6 +102,26 @@ final class AppStore {
     }
     func channelName(for video: Video) -> String {
         video.channel?.name ?? pinned.first { $0.id == video.ownerID }?.name ?? ""
+    }
+
+    func activeGlossary(for video: Video) -> Glossary {
+        guard usesBuiltinGlossary else { return Glossary(custom: glossary) }
+        let org = video.channel?.org ?? pinned.first { $0.id == video.ownerID }?.org ?? ""
+        return Glossary(custom: glossary, channel: channelName(for: video), org: org, title: video.title)
+    }
+
+    /// 內建詞目前使用的譯名。改回原本的譯名時，就不再保留自訂紀錄。
+    func target(of term: BuiltinTerm) -> String {
+        glossary.first { $0.source == term.source }?.target ?? term.target
+    }
+    func setTarget(_ target: String, of term: BuiltinTerm) {
+        if target == term.target {
+            glossary.removeAll { $0.source == term.source }
+        } else if let index = glossary.firstIndex(where: { $0.source == term.source }) {
+            glossary[index].target = target
+        } else {
+            glossary.append(GlossaryEntry(source: term.source, target: target))
+        }
     }
 
     func refresh(force: Bool = false) async {

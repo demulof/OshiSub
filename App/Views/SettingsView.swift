@@ -53,7 +53,7 @@ struct SettingsView: View {
                         Text("中文字幕大小").font(.system(size: store.fontSize, weight: .semibold))
                         Slider(value: $store.fontSize, in: 16...40, step: 1) { Text("字幕大小") }
                     }
-                    NavigationLink("譯名詞庫（\(store.glossary.count)）") { GlossaryView() }
+                    NavigationLink("譯名詞庫") { GlossaryView() }
                 }
 
                 Section("關於") {
@@ -76,18 +76,67 @@ struct GlossaryView: View {
     var body: some View {
         @Bindable var store = store
         List {
-            ForEach($store.glossary) { $entry in
-                HStack {
-                    TextField("日文", text: $entry.source)
-                    Image(systemName: "arrow.right").foregroundStyle(Theme.faded).accessibilityHidden(true)
-                    TextField("中文", text: $entry.target)
+            Section {
+                ForEach($store.glossary) { $entry in
+                    HStack {
+                        TextField("日文", text: $entry.source)
+                        Image(systemName: "arrow.right").foregroundStyle(Theme.faded).accessibilityHidden(true)
+                        TextField("不使用", text: $entry.target)
+                    }
                 }
+                .onDelete { store.glossary.remove(atOffsets: $0) }
+                Button("新增譯名") { store.glossary.append(GlossaryEntry(source: "", target: "")) }
+            } header: { Text("我的譯名") } footer: {
+                Text("和內建詞庫重複時，以這裡為準。向左滑可以刪除。")
             }
-            .onDelete { store.glossary.remove(atOffsets: $0) }
-            Button("新增譯名") { store.glossary.append(GlossaryEntry(source: "", target: "")) }
+
+            Section {
+                Toggle("使用內建詞庫", isOn: $store.usesBuiltinGlossary)
+                if store.usesBuiltinGlossary {
+                    ForEach(BuiltinGlossary.categories, id: \.self) { category in
+                        NavigationLink(category) { BuiltinGlossaryView(category: category) }
+                    }
+                }
+            } header: { Text("內建詞庫（\(BuiltinGlossary.terms.count)）") } footer: {
+                Text("App 會依頻道和標題，選用所屬團體的名單。")
+            }
         }
         .scrollContentBackground(.hidden)
         .background(Theme.paper)
         .navigationTitle("譯名詞庫")
+    }
+}
+
+struct BuiltinGlossaryView: View {
+    let category: String
+    @Environment(AppStore.self) private var store
+    @State private var query = ""
+
+    private var terms: [BuiltinTerm] {
+        BuiltinGlossary.terms.filter {
+            $0.category == category && (query.isEmpty || $0.source.localizedStandardContains(query)
+                || store.target(of: $0).localizedStandardContains(query))
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(terms) { term in
+                    HStack {
+                        Text(term.source).frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "arrow.right").foregroundStyle(Theme.faded).accessibilityHidden(true)
+                        TextField("不使用", text: Binding(get: { store.target(of: term) },
+                                                         set: { store.setTarget($0, of: term) }))
+                            .accessibilityLabel("\(term.source) 的譯名")
+                    }
+                }
+            } footer: { Text("點中文可以修改，清空就不使用這個詞。") }
+        }
+        .searchable(text: $query, prompt: "搜尋日文或中文")
+        .scrollContentBackground(.hidden)
+        .background(Theme.paper)
+        .navigationTitle(category)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
